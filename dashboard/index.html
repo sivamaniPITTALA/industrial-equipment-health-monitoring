@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Industrial Equipment Health Monitoring Dashboard</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --crit: #ef4444;
+      --accent: #38bdf8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 24px;
+      line-height: 1.5;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 24px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 16px;
+    }
+    h1 { font-size: 1.5rem; font-weight: 700; }
+    .subtitle { color: var(--muted); font-size: 0.9rem; }
+    .controls { display: flex; gap: 10px; align-items: center; }
+    button {
+      background: var(--accent);
+      color: #0f172a;
+      border: none;
+      padding: 8px 14px;
+      border-radius: 6px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.secondary { background: var(--card); color: var(--text); border: 1px solid var(--border); }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+    }
+    .card-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+    .badge {
+      padding: 2px 10px;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 700;
+      text-transform: uppercase;
+    }
+    .Healthy { background: rgba(34,197,94,0.18); color: var(--ok); }
+    .Warning { background: rgba(245,158,11,0.18); color: var(--warn); }
+    .Critical { background: rgba(239,68,68,0.18); color: var(--crit); }
+    .score { font-size: 2rem; font-weight: 700; margin-bottom: 8px; }
+    .metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; font-size: 0.85rem; color: var(--muted); }
+    .metrics span strong { color: var(--text); }
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Industrial Equipment Health Monitoring</h1>
+      <p class="subtitle">Real-time multi-sensor predictive maintenance & RUL risk dashboard (standalone simulation)</p>
+    </div>
+    <div class="controls">
+      <button id="toggleBtn">Pause Stream</button>
+      <button id="injectBtn" class="secondary">Simulate Bearing Fault</button>
+    </div>
+  </header>
+
+  <section class="grid" id="fleetGrid"></section>
+
+  <section class="card">
+    <h2 style="font-size:1.1rem;margin-bottom:12px;">Active Predictive Maintenance Alerts</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Equipment</th>
+          <th>Severity</th>
+          <th>Health Score</th>
+          <th>Est. RUL</th>
+          <th>Recommended Action</th>
+        </tr>
+      </thead>
+      <tbody id="alertsBody"></tbody>
+    </table>
+  </section>
+
+  <script>
+    const assets = [
+      { id: "CNC-Spindle-01", temp: 64, vib: 1.7, press: 6.1, rpm: 1800, amp: 12.4, wear: 0.05 },
+      { id: "Hydraulic-Press-02", temp: 76, vib: 3.4, press: 5.3, rpm: 1690, amp: 14.9, wear: 0.42 },
+      { id: "Turbine-Blower-03", temp: 94, vib: 6.8, press: 4.1, rpm: 1430, amp: 19.1, wear: 0.82 },
+      { id: "Conveyor-Drive-04", temp: 66, vib: 1.9, press: 6.0, rpm: 1785, amp: 12.8, wear: 0.12 },
+    ];
+
+    let running = true;
+
+    function scoreAsset(a) {
+      const penalty =
+        Math.min(1.25, Math.max(0, a.temp - 65) / 32) * 30 +
+        Math.min(1.25, Math.max(0, a.vib - 1.8) / 5.2) * 35 +
+        Math.min(1.25, Math.max(0, 6.0 - a.press) / 2.2) * 15 +
+        Math.min(1.25, Math.max(0, a.amp - 12.5) / 6.5) * 20 +
+        (a.rpm < 1450 ? Math.min(20, (1450 - a.rpm) / 25) : 0);
+      const score = Math.max(0, Math.min(100, +(100 - penalty).toFixed(1)));
+      const state = score < 45 ? "Critical" : score < 75 ? "Warning" : "Healthy";
+      const rul = Math.max(2, +(Math.pow(score / 100, 1.4) * 720).toFixed(1));
+      return { score, state, rul };
+    }
+
+    function stepSimulation() {
+      for (const a of assets) {
+        const jitter = () => (Math.random() - 0.5);
+        a.wear = Math.min(1.0, a.wear + 0.004);
+        a.temp = +(62 + 34 * a.wear + jitter() * 1.8).toFixed(1);
+        a.vib = +(1.6 + 5.8 * Math.pow(a.wear, 1.3) + jitter() * 0.25).toFixed(2);
+        a.press = +(6.2 - 1.9 * a.wear + jitter() * 0.1).toFixed(2);
+        a.rpm = Math.round(1800 - 240 * a.wear + jitter() * 20);
+        a.amp = +(12.5 + 6.5 * a.wear + jitter() * 0.4).toFixed(1);
+      }
+      render();
+    }
+
+    function render() {
+      const grid = document.getElementById("fleetGrid");
+      const alertsBody = document.getElementById("alertsBody");
+      const alerts = [];
+
+      grid.innerHTML = assets.map((a) => {
+        const { score, state, rul } = scoreAsset(a);
+        if (state !== "Healthy") {
+          alerts.push({
+            id: a.id,
+            state,
+            score,
+            rul,
+            action: state === "Critical"
+              ? "Immediate inspection & load reduction"
+              : "Schedule preventive bearing/thermal check",
+          });
+        }
+        return `
+          <div class="card">
+            <div class="card-header">
+              <strong>${a.id}</strong>
+              <span class="badge ${state}">${state}</span>
+            </div>
+            <div class="score">${score}<span style="font-size:0.9rem;color:var(--muted)"> / 100</span></div>
+            <div class="metrics">
+              <span>Temp: <strong>${a.temp}°C</strong></span>
+              <span>Vib: <strong>${a.vib} mm/s</strong></span>
+              <span>Pressure: <strong>${a.press} bar</strong></span>
+              <span>RPM: <strong>${a.rpm}</strong></span>
+              <span>Current: <strong>${a.amp} A</strong></span>
+              <span>Est. RUL: <strong>${rul} h</strong></span>
+            </div>
+          </div>`;
+      }).join("");
+
+      alerts.sort((x, y) => x.score - y.score);
+      alertsBody.innerHTML = alerts.length
+        ? alerts.map((al) => `
+            <tr>
+              <td><strong>${al.id}</strong></td>
+              <td><span class="badge ${al.state}">${al.state}</span></td>
+              <td>${al.score}</td>
+              <td>${al.rul} hrs</td>
+              <td>${al.action}</td>
+            </tr>`).join("")
+        : `<tr><td colspan="5" style="color:var(--muted)">All monitored assets operating normally.</td></tr>`;
+    }
+
+    document.getElementById("toggleBtn").onclick = (e) => {
+      running = !running;
+      e.target.textContent = running ? "Pause Stream" : "Resume Stream";
+    };
+    document.getElementById("injectBtn").onclick = () => {
+      assets[0].wear = Math.min(1.0, assets[0].wear + 0.55);
+      stepSimulation();
+    };
+
+    render();
+    setInterval(() => { if (running) stepSimulation(); }, 1500);
+  </script>
+</body>
+</html>
